@@ -284,6 +284,8 @@ cliTest(
       expect(field.field_key).toBe(
         reference.parent_type_name + "." + reference.field_name,
       );
+      if (!("start_utf16" in field.source))
+        throw new Error("Expected text source for SDL field");
       expect(
         bytes
           .toString("utf8")
@@ -566,5 +568,95 @@ cliTest(
     expect(mcpError.remediation?.action).toContain(
       `at least ${String(bytes)} bytes`,
     );
+  },
+);
+
+cliTest(
+  "imports SWAPI GraphQL introspection JSON through CLI and MCP with parity and retained views",
+  async ({ cli }) => {
+    const {
+      buildASTSchema,
+      introspectionFromSchema,
+      parse: parseGql,
+    } = await import("graphql");
+    const root = await createTestTempDirectory("rea-public-gql-introspect-");
+    const introspectionPath = join(root, "swapi.introspection.json");
+    const operationsPath = join(root, "queries.graphql");
+    const sdlBytes = await readFile(fixture);
+    const introspectionJson = JSON.stringify({
+      data: introspectionFromSchema(
+        buildASTSchema(parseGql(sdlBytes.toString("utf8"))),
+      ),
+    });
+    await writeFile(introspectionPath, introspectionJson);
+    await writeFile(operationsPath, operations);
+
+    const { call } = await graphqlMcp();
+    const complete = await call("inspect_api_contract", {
+      path: introspectionPath,
+      format: "graphql-introspection",
+      operations_path: operationsPath,
+      detail: "complete",
+    });
+    expect(complete.isError).not.toBe(true);
+    const parent = parseEvidence(complete.structuredContent);
+    const report = graphqlContractSchema.parse(parent.normalized_result);
+    expect(report.format).toBe("graphql-introspection");
+    expect(report.summary).toMatchObject({
+      types: 58,
+      fields: 243,
+      definitions: 2,
+      references: 4,
+      unknown_references: 0,
+    });
+    expect(report.source_coverage).toMatchObject({
+      status: "complete-within-scope",
+      schema_declarations: "complete",
+      schema_model: "constructed",
+      operations: "complete",
+    });
+
+    const cliResult = await cli.run({
+      cwd: root,
+      arguments: [
+        "inspect-api-contract",
+        "./swapi.introspection.json",
+        "--contract-format",
+        "graphql-introspection",
+        "--operations-path",
+        "./queries.graphql",
+        "--json",
+      ],
+    });
+    expect(cliResult.exitCode, cliResult.stderr).toBe(0);
+    expectCliMcpEvidenceParity(
+      cliResult.json,
+      parent,
+      "./swapi.introspection.json",
+      { operations_path: "./queries.graphql" },
+    );
+
+    for (const collection of [
+      "types",
+      "fields",
+      "references",
+      "diagnostics",
+    ] as const) {
+      const view = await call("inspect_analysis_view", {
+        source: retained(parent),
+        view: {
+          kind: "graphql-contract",
+          collection,
+          limit: 5,
+        },
+      });
+      expect(view.isError).not.toBe(true);
+      const parsedView = asView(view.structuredContent);
+      expect(parsedView).toMatchObject({
+        kind: "graphql-contract",
+        format: "graphql-introspection",
+        source_coverage: report.source_coverage,
+      });
+    }
   },
 );

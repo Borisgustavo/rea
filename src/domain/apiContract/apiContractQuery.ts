@@ -122,11 +122,11 @@ export const inspectApiContractInputSchema = presentRootDiscriminator(
     }),
     z.strictObject({
       ...commonInput,
-      format: z.literal("graphql-sdl"),
+      format: z.enum(["graphql-sdl", "graphql-introspection"]),
       operations_path: absoluteLocalPathStringSchema
         .optional()
         .describe(
-          "Optional absolute path to one local GraphQL operation/fragment document; parsed without execution",
+          "Optional absolute path to one local GraphQL operation/fragment document; parsed without execution for graphql-sdl or graphql-introspection",
         ),
       view: graphqlContractViewRequestSchema
         .optional()

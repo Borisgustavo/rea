@@ -9,15 +9,36 @@ export const GRAPHQL_CONTRACT_LIMITS = {
   astDepth: 128,
 } as const;
 export const GRAPHQL_CONTRACT_PROFILE = "graphql-sdl-field-bindings-v1";
+export const GRAPHQL_INTROSPECTION_PROFILE =
+  "graphql-introspection-field-bindings-v1";
 
-export const graphqlSourceSchema = z.strictObject({
-  role: z.enum(["schema", "operations"]),
+export const graphqlFormatSchema = z.enum([
+  "graphql-sdl",
+  "graphql-introspection",
+]);
+export const graphqlDecoderProfileSchema = z.enum([
+  GRAPHQL_CONTRACT_PROFILE,
+  GRAPHQL_INTROSPECTION_PROFILE,
+]);
+export const graphqlSourceRoleSchema = z.enum(["schema", "operations"]);
+
+export const graphqlTextSourceSchema = z.strictObject({
+  role: graphqlSourceRoleSchema,
   sha256: digestSchema,
   start_utf16: z.int().nonnegative(),
   end_utf16: z.int().nonnegative(),
   line: z.int().positive(),
   column: z.int().positive(),
 });
+export const graphqlPointerSourceSchema = z.strictObject({
+  role: z.literal("schema"),
+  sha256: digestSchema,
+  pointer: z.string(),
+});
+export const graphqlSourceSchema = z.union([
+  graphqlTextSourceSchema,
+  graphqlPointerSourceSchema,
+]);
 export const graphqlTypeSchema = z.strictObject({
   type_id: prefixedDigestSchema("graphql_type"),
   name: z.string(),
@@ -50,7 +71,7 @@ export const graphqlDefinitionSchema = z.strictObject({
   kind: z.enum(["query", "mutation", "subscription", "fragment"]),
   name: z.string().nullable(),
   type_condition: z.string().nullable(),
-  source: graphqlSourceSchema,
+  source: graphqlTextSourceSchema,
 });
 export const graphqlReferenceSchema = z.strictObject({
   reference_id: prefixedDigestSchema("graphql_reference"),
@@ -68,9 +89,10 @@ export const graphqlReferenceSchema = z.strictObject({
       "parent-type-unavailable",
       "unknown-field",
       "no-sdl-source",
+      "no-introspection-source",
     ])
     .nullable(),
-  source: graphqlSourceSchema,
+  source: graphqlTextSourceSchema,
 });
 export const graphqlSpreadSchema = z.strictObject({
   spread_id: prefixedDigestSchema("graphql_spread"),
@@ -80,20 +102,20 @@ export const graphqlSpreadSchema = z.strictObject({
   target_definition_id: graphqlDefinitionSchema.shape.definition_id.nullable(),
   matching_definitions: z.int().nonnegative(),
   state: z.enum(["resolved", "missing", "ambiguous"]),
-  source: graphqlSourceSchema,
+  source: graphqlTextSourceSchema,
 });
 export const graphqlDiagnosticSchema = z.strictObject({
   diagnostic_id: prefixedDigestSchema("graphql_diagnostic"),
   code: z.string(),
   message: z.string(),
-  source_role: graphqlSourceSchema.shape.role,
+  source_role: graphqlSourceRoleSchema,
   source: graphqlSourceSchema.nullable(),
 });
 export const graphqlContractSchema = z.strictObject({
   kind: z.literal("graphql-contract"),
-  format: z.literal("graphql-sdl"),
+  format: graphqlFormatSchema,
   contract_id: prefixedDigestSchema("graphql_contract"),
-  decoder_profile: z.literal(GRAPHQL_CONTRACT_PROFILE),
+  decoder_profile: graphqlDecoderProfileSchema,
   interpreter: z.strictObject({
     id: z.literal("graphql-js"),
     version: z.string(),
@@ -142,6 +164,8 @@ export const graphqlContractSchema = z.strictObject({
 });
 export type GraphqlContract = z.output<typeof graphqlContractSchema>;
 export type GraphqlSource = z.output<typeof graphqlSourceSchema>;
+export type GraphqlTextSource = z.output<typeof graphqlTextSourceSchema>;
+export type GraphqlPointerSource = z.output<typeof graphqlPointerSourceSchema>;
 export type GraphqlType = z.output<typeof graphqlTypeSchema>;
 export type GraphqlField = z.output<typeof graphqlFieldSchema>;
 export type GraphqlDefinition = z.output<typeof graphqlDefinitionSchema>;

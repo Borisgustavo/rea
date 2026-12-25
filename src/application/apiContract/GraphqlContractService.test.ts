@@ -10,6 +10,7 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inspectApiContractEvidence } from "./ApiContractService.js";
 import * as parser from "../../domain/apiContract/parseGraphqlContract.js";
+import * as introspectionParser from "../../domain/apiContract/parseGraphqlIntrospection.js";
 import * as reader from "./ApiContractRead.js";
 
 const files = async (
@@ -58,6 +59,8 @@ it("binds both independently verified byte snapshots and preserves optional-BOM 
     expect(report.operations_artifact?.sha256).toBe(
       createHash("sha256").update(operations).digest("hex"),
     );
+    if (!("start_utf16" in report.fields[0]!.source))
+      throw new Error("Expected text source for SDL field");
     expect(
       schema.slice(
         report.fields[0]!.source.start_utf16,
@@ -328,3 +331,103 @@ it.each(["query Q", "fragment Q on Query"])(
     }
   },
 );
+
+it("imports GraphQL introspection JSON with operations_path, handles invalid JSON, max_file_bytes and cancellation", async () => {
+  const {
+    buildASTSchema,
+    introspectionFromSchema,
+    parse: parseGql,
+  } = await import("graphql");
+  const root = await createTestTempDirectory("rea-graphql-introspection-");
+  const schemaPath = join(root, "introspection.json");
+  const operationsPath = join(root, "queries.graphql");
+  const introspection = {
+    data: introspectionFromSchema(
+      buildASTSchema(parseGql("type Query { ping: String }")),
+    ),
+  };
+  const jsonBytes = JSON.stringify(introspection);
+  await writeFile(schemaPath, jsonBytes);
+  await writeFile(operationsPath, "query Ping { ok: ping }");
+
+  await withScope(async (resources) => {
+    const okResult = await inspectApiContractEvidence(
+      {
+        path: schemaPath,
+        format: "graphql-introspection",
+        operations_path: operationsPath,
+      },
+      resources,
+    );
+    if (!okResult.ok) throw okResult.error;
+    const report = reportOf(okResult.value);
+    expect(report.format).toBe("graphql-introspection");
+    expect(report.references[0]).toMatchObject({
+      field_name: "ping",
+      response_key: "ok",
+      state: "resolved",
+      schema_field_id: report.fields[0]!.field_id,
+    });
+    expect(report.fields[0]?.source).toMatchObject({
+      role: "schema",
+      pointer: expect.stringMatching(
+        /^\/data\/__schema\/types\/\d+\/fields\/0$/u,
+      ),
+    });
+
+    const tooSmall = await inspectApiContractEvidence(
+      {
+        path: schemaPath,
+        format: "graphql-introspection",
+        max_file_bytes: 8,
+      },
+      resources,
+    );
+    expect(tooSmall.ok).toBe(false);
+    if (!tooSmall.ok)
+      expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+
+    const invalidPath = join(root, "bad.json");
+    await writeFile(invalidPath, "{bad");
+    const badJson = await inspectApiContractEvidence(
+      { path: invalidPath, format: "graphql-introspection" },
+      resources,
+    );
+    if (badJson.ok) throw new Error("Expected invalid JSON refusal");
+    expect(badJson.error._tag).toBe("AnalysisInputError");
+    const partial = reportOf(badJson.error.partialObservation);
+    expect(partial.format).toBe("graphql-introspection");
+    expect(partial.artifact.path).toBe(invalidPath);
+    expect(partial.source_coverage.status).toBe("partial");
+  });
+
+  const controller = new AbortController();
+  const real = introspectionParser.parseGraphqlIntrospectionSteps;
+  const scheduled = vi
+    .spyOn(introspectionParser, "parseGraphqlIntrospectionSteps")
+    .mockImplementationOnce(function* (...args) {
+      const result = yield* real(...args);
+      setImmediate(() => controller.abort("after-introspection"));
+      return result;
+    });
+  try {
+    await withScope(async (resources) => {
+      const result = await inspectApiContractEvidence(
+        {
+          path: schemaPath,
+          format: "graphql-introspection",
+          operations_path: operationsPath,
+        },
+        resources,
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(
+        reportOf(result.error.partialObservation).source_coverage.status,
+      ).toBe("complete-within-scope");
+    });
+  } finally {
+    scheduled.mockRestore();
+  }
+});

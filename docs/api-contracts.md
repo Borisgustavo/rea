@@ -1,8 +1,9 @@
 # Offline API contract inventory
 
 `inspect_api_contract` / `rea inspect-api-contract` supports local OpenAPI JSON
-(`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
-and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
+(`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`),
+GraphQL SDL (`format: "graphql-sdl"`) and GraphQL introspection JSON
+(`format: "graphql-introspection"`). No profile contacts endpoints.
 
 For YAML input, pass `--contract-format openapi-yaml` on the CLI or
 `format: "openapi-yaml"` in MCP. The filename extension does not select
@@ -278,22 +279,73 @@ For a query selecting `viewer { label: name }` where `viewer` returns
 The alias changes the response key while the reference still points to
 the same SDL declaration.
 
+### GraphQL introspection JSON
+
+Select `format: "graphql-introspection"` (`--contract-format graphql-introspection`
+on the CLI) to import a local introspection JSON file offline, with optional
+`operations_path` (`--operations-path`) binding to a GraphQL operation/fragment
+document:
+
+```sh
+rea inspect-api-contract ./introspection.json --contract-format graphql-introspection \
+  --operations-path ./queries.graphql --detail summary \
+  --view '{"kind":"graphql-contract","collection":"references","limit":20}' \
+  --evidence_output ./graphql-introspection.evidence.json --json
+```
+
+The importer accepts either a bare `{ "__schema": ... }` object or a response
+envelope `{ "data": { "__schema": ... } }`, refusing objects that carry both,
+non-objects, or schemas without a `__schema.types` array. Non-empty top-level
+`errors` arrays record an `introspection-response-errors` diagnostic at
+`/errors` and mark coverage `partial`.
+
+Introspection JSON uses the `graphql-introspection-field-bindings-v1` profile
+and the same `graphql-contract` view collections (`types`, `fields`,
+`definitions`, `references`, `fragment-spreads` and `diagnostics`). Meta-types
+whose names begin with `__` are omitted from `types` and `fields` (while still
+counting as declared for type-reference checks). Built-in scalar entries
+(`String`, `Int`, `Float`, `Boolean` and `ID`) present in `__schema.types` are
+retained as declared types, so introspection JSON can report more types than the
+equivalent SDL (for example, the SWAPI fixture has 58 types instead of 53, with
+the same 243 fields). Schema provenance uses RFC
+6901 JSON Pointers (`/__schema/types/...` or `/data/__schema/types/...`);
+operation provenance uses UTF-16 offsets and line/column values.
+
+An introspection document is a point-in-time view reported by a server or
+capture and does not establish complete server schema coverage. Missing
+referenced types, missing `fields`/`inputFields`/`possibleTypes`/`enumValues`
+arrays, duplicate type or field declarations, truncated or deeply nested
+`ofType` wrappers (beyond 128 wrappers), malformed entries and unsupported type
+kinds produce explicit schema diagnostics and mark `source_coverage.status` as
+`partial`. Library-provided fields such as `__typename` report
+`state: "model-only"` with `reason: "no-introspection-source"`. Duplicate field
+declarations on the same type are left unresolved rather than picking one
+occurrence. Live introspection queries, federation composition, arguments (beyond
+checking type references for missing types), defaults, descriptions, directive
+behavior, enum values, full operation validation and version comparison remain
+outside this profile.
+
 ### GraphQL coverage and limits
 
-The versioned `graphql-sdl-field-bindings-v1` profile records the GraphQL library
-version. It performs syntax parsing and schema construction for field resolution;
-it does not establish whole-schema/operation validity, spread applicability,
-reachability, authorization or endpoint behavior. Arguments, defaults,
-descriptions, directive behavior, enum value inventory, introspection JSON,
-federation composition and version comparison remain outside this profile.
+The versioned `graphql-sdl-field-bindings-v1` (SDL) and
+`graphql-introspection-field-bindings-v1` (introspection JSON) profiles record
+the GraphQL library version. They perform syntax/envelope parsing and schema
+construction for field resolution; they do not establish whole-schema/operation
+validity, spread applicability, reachability, authorization or endpoint
+behavior. Arguments, defaults, descriptions, directive behavior, enum value
+inventory, federation composition and version comparison remain outside these
+profiles.
 
-Every fact has a document role, SHA-256, UTF-16 start/end offsets and parser token
-line/column. Offsets address decoded UTF-8 text, including an optional BOM, rather
-than byte positions. The two files are independently verified snapshots, not an
-atomic pair. Fact IDs identify source occurrences; `field_key` separately supports
-exact name-based joins and does not assert equivalence across revisions. CLI
-retains its auxiliary path spelling in `caller_input_paths.operations_path`,
-outside semantic identity, as well as its primary `caller_input_path`.
+For SDL, every fact has a document role, SHA-256, UTF-16 start/end offsets and
+parser token line/column. Offsets address decoded UTF-8 text, including an
+optional BOM, rather than byte positions. For introspection JSON, schema facts
+and schema diagnostics carry RFC 6901 JSON Pointers and operation facts carry
+UTF-16 offsets and line/column values. The two files are independently verified
+snapshots, not an atomic pair. Fact IDs identify source occurrences; `field_key`
+separately supports exact name-based joins and does not assert equivalence
+across revisions. CLI retains its auxiliary path spelling in
+`caller_input_paths.operations_path`, outside semantic identity, as well as its
+primary `caller_input_path`.
 
 Malformed operation text retains the SDL inventory with partial coverage and a
 source-located diagnostic. A primary parser refusal or later resource/cancellation
