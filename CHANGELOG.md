@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Find short and accented text in Delphi programs with Ghidra. `search_strings`, `trace_feature` and `analyze_function` now include Delphi string literals that Ghidra leaves undefined or cuts off. [#2825](https://github.com/morluto/rea/issues/2825).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Require an observed OS build for the rollback fixture verifier to pass. A blank build or a nonzero exit from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
